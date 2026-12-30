@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>info.json editor</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#1c2430;--mute:#5d6878;--line:#c9d0da;--acc:#2b59c3;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#171c24;--card:#212835;--ink:#e6eaf1;--mute:#9aa5b6;--line:#3a4558;--acc:#86a8ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:12px}
+h1{font-size:1.4rem;margin:8px 0}h2{font-size:1.1rem;margin:22px 0 8px}
+.bar{position:sticky;top:0;background:var(--bg);display:flex;flex-wrap:wrap;gap:8px;padding:8px 0;z-index:1}
+button,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px}
+button{cursor:pointer}.main{border-color:var(--acc);color:var(--acc);font-weight:600}
+input,textarea{width:100%}label{display:block;color:var(--mute);font-size:.9rem;margin-top:10px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}
+details{background:var(--card);border:1px solid var(--line);border-radius:8px;margin-bottom:8px;padding:0 12px}
+summary{padding:12px 0;cursor:pointer;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chips button{background:var(--bg);padding:6px 10px;font-size:.92rem}
+.row{display:flex;gap:6px;margin-bottom:10px}.row button{white-space:nowrap}
+#msg{color:var(--mute);min-height:1.4em;margin:4px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>info.json editor</h1>
+<div class="bar">
+<button id="open">Open file</button><button id="save" class="main">Save info.json</button>
+<button id="copy">Copy JSON</button><button id="new">New</button>
+<input type="file" id="file" accept=".json,application/json" hidden>
+</div>
+<p id="msg" role="status"></p>
+<div id="fields" class="two"></div>
+<h2>Tags</h2>
+<input id="filter" type="search" placeholder="Filter tags" aria-label="Filter tags">
+<div id="tags" style="margin-top:8px"></div>
+<div class="row"><input id="cat" list="cats" placeholder="New tag category" aria-label="New tag category"><button id="addcat">Add category</button></div>
+<datalist id="cats"><option>language<option>parody<option>character<option>group<option>artist<option>cosplayer<option>male<option>female<option>mixed<option>other<option>reclass</datalist>
+<h2>Raw JSON</h2>
+<textarea id="raw" rows="10" spellcheck="false" aria-label="Raw JSON"></textarea>
+<button id="apply">Apply raw JSON</button>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const FIELDS={title:'Title',title_jpn:'Japanese title',category:'Category',uploader:'Uploader',gallery_url:'Gallery URL',posted:'Posted (YYYY-MM-DD HH:MM)',length:'Length (pages)',rating:'Rating'};
+const NUM=['length','rating'];
+const blank=()=>({title:'',title_jpn:'',category:null,uploader:'',gallery_url:'',posted:'',length:null,rating:null,tags:{parody:[],character:[],artist:[],other:[]}});
+let data=blank(),open=new Set();
+const json=()=>JSON.stringify(data,null,4);
+const say=t=>$('msg').textContent=t;
+function changed(){$('raw').value=json();try{localStorage.setItem('infojson',json())}catch(e){}}
+function el(tag,props={},...kids){const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n}
+
+function load(obj){
+  if(!obj||typeof obj!=='object'||Array.isArray(obj))throw Error('the top level must be an object { }');
+  const t=obj.tags??{};
+  if(typeof t!=='object'||Array.isArray(t)||!Object.values(t).every(Array.isArray))throw Error('"tags" must hold lists, like "artist": [ ]');
+  data=obj;data.tags=t;drawFields();drawTags();changed();
+}
+function drawFields(){
+  $('fields').replaceChildren(...Object.entries(FIELDS).map(([k,name])=>{
+    const was=data[k];
+    const i=el('input',{value:was??''});
+    if(NUM.includes(k)){i.type='number';i.step=k==='rating'?'0.01':'1';i.min=0;if(k==='rating')i.max=5}
+    i.oninput=()=>{
+      const v=i.value;
+      data[k]=v===''?(NUM.includes(k)||k==='category'?null:''):NUM.includes(k)?Number(v):v;
+      changed();
+    };
+    return el('label',{},name,i);
+  }));
+}
+function drawTags(){
+  const q=$('filter').value.trim().toLowerCase();
+  $('tags').replaceChildren(...Object.entries(data.tags).map(([cat,list])=>{
+    const chips=el('div',{className:'chips'},...list.filter(t=>String(t).toLowerCase().includes(q)).map(t=>
+      el('button',{textContent:t+'  ×',title:'Remove '+t,onclick(){list.splice(list.indexOf(t),1);drawTags();changed()}})));
+    const input=el('input',{placeholder:'Add tags, comma separated'});
+    input.setAttribute('aria-label','Add to '+cat);
+    const add=()=>{
+      const names=input.value.split(/[,\n、]/).map(s=>s.trim()).filter(Boolean);
+      if(!names.length)return;
+      for(const n of names)if(!list.includes(n))list.push(n);
+      open.add(cat);drawTags();changed();
+      document.querySelector(`[aria-label="${CSS.escape('Add to '+cat)}"]`)?.focus();
+    };
+    input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)add()};
+    const d=el('details',{open:!!q||open.has(cat)},
+      el('summary',{textContent:`${cat} (${list.length})`}),chips,
+      el('div',{className:'row'},input,el('button',{textContent:'Add',onclick:add})),
+      el('div',{className:'row'},
+        el('button',{textContent:'Sort A–Z',onclick(){list.sort();drawTags();changed()}}),
+        el('button',{textContent:'Delete category',onclick(){if(confirm(`Delete "${cat}" and its ${list.length} tags?`)){delete data.tags[cat];drawTags();changed()}}})));
+    d.ontoggle=()=>{if(!$('filter').value)d.open?open.add(cat):open.delete(cat)};
+    return d;
+  }));
+}
+function read(text){try{load(JSON.parse(text.replace(/^\uFEFF/,'')));say('Loaded.')}catch(e){say('Could not load: '+e.message)}}
+
+$('filter').oninput=drawTags;
+$('addcat').onclick=()=>{const c=$('cat').value.trim();if(!c)return;if(!Object.hasOwn(data.tags,c))data.tags[c]=[];open.add(c);$('cat').value='';drawTags();changed()};
+$('open').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)read(await f.text());e.target.value=''};
+$('apply').onclick=()=>read($('raw').value);
+$('new').onclick=()=>{if(confirm('Clear everything and start a new file?')){load(blank());say('New file.')}};
+$('save').onclick=()=>{
+  const url=URL.createObjectURL(new Blob([json()],{type:'application/json'}));
+  el('a',{href:url,download:'info.json'}).click();
+  setTimeout(()=>URL.revokeObjectURL(url),10000);
+  say('Saved info.json. Check your downloads.');
+};
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(json());say('Copied.')}
+  catch(e){$('raw').select();say(document.execCommand('copy')?'Copied.':'Copy the text from Raw JSON below.')}
+};
+try{load(JSON.parse(localStorage.getItem('infojson'))||blank())}catch(e){load(blank())}
+</script>
+</body>
+</html>
